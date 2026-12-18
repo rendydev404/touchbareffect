@@ -8,7 +8,7 @@ import IOKit.ps
 final class Renderer {
     static let shared = Renderer()
     let device: MTLDevice, queue: MTLCommandQueue, pipeline: MTLRenderPipelineState
-    private var u = [SIMD4<Float>](repeating: .zero, count: 100)
+    private var u = [SIMD4<Float>](repeating: .zero, count: Cat.offset + Cat.slots)
 
     private init() {
         device = MTLCreateSystemDefaultDevice()!

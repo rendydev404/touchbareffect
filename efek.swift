@@ -49,6 +49,9 @@ class Scene {
     var data = [Float](repeating: 0, count: Scene.dataCount)
     // baterai
     var level: Float = 1, charge: Float = 0, dim: Float = 1
+    var cat: Cat?
+
+    var catScripted = false
 
     func step(_ dt: Float) {}
     func keyPressed() {}
@@ -75,6 +78,7 @@ class Scene {
         for i in streaks.indices { streaks[i].age += dt; streaks[i].a += streaks[i].vel * dt; streaks[i].b += streaks[i].vel * dt }
         streaks.removeAll { $0.age >= $0.life }
         if streaks.count > Scene.maxStreaks { streaks.removeFirst(streaks.count - Scene.maxStreaks) }
+        cat?.update(dt, scene: self, keys: keys, scripted: catScripted)
     }
 
     func streakAlpha(_ s: Streak) -> Float { let k = s.age / s.life; return s.power * (1 - k * k) }
@@ -83,13 +87,14 @@ class Scene {
         u[0] = [w, h, time, flow]
         u[1] = [energy, flash, wind, drift]
         u[2] = [level, charge, dim, Float(kind.index)]
-        u[3] = [Float(min(fingers.count, Scene.maxFingers)), Float(streaks.count), Float(particles.count), beat]
+        u[3] = [Float(min(fingers.count, Scene.maxFingers)), Float(streaks.count), Float(min(particles.count, Scene.maxParticles)), beat]
         for (i, f) in fingers.prefix(Scene.maxFingers).enumerated() { u[4 + i] = [f.x, f.y, f.k, 0] }
         for (i, s) in streaks.enumerated() {
             u[12 + i * 2] = [s.a.x, s.a.y, s.b.x, s.b.y]
             u[13 + i * 2] = [Float(s.seed), streakAlpha(s), s.width, s.hue]
         }
-        for (i, p) in particles.enumerated() { u[52 + i] = [p.x, p.y, p.size, 1 - p.age / p.life] }
+        for (i, p) in particles.prefix(Scene.maxParticles).enumerated() { u[52 + i] = [p.x, p.y, p.size, 1 - p.age / p.life] }
+        if let cat { cat.pack(&u) } else { u[Cat.offset + 13] = .zero }
     }
 }
 
@@ -187,7 +192,9 @@ final class ApiScene: Scene {
 final class AirScene: Scene {
     private var y = [Float](repeating: 0, count: Scene.dataCount), v = [Float](repeating: 0, count: Scene.dataCount)
 
-    private func push(_ x: Float, _ force: Float, _ radius: Float) {
+    private var water: Float = 17
+
+    func push(_ x: Float, _ force: Float, _ radius: Float) {
         let c = Int(x / 2), r = Int(radius)
         for i in max(0, c - r * 2)...max(0, min(y.count - 1, c + r * 2)) where i < y.count {
             let d = Float(i - c) / radius * 1.4; v[i] += force * exp(-d * d)
@@ -219,10 +226,11 @@ final class AirScene: Scene {
                 for i in 0..<n { v[i] *= damp; y[i] = max(-13, min(11, y[i] + v[i] * h2)) }
             }
         } }
+        water += ((cat == nil ? 17 : 11) - water) * (1 - exp(-dt * 2))          // air surut sedikit supaya perahu kucing muat
         for i in 0..<n {
             let x = Float(i) * 2
             let swell = 1.5 * sin(x * 0.026 + time * 0.9) + 0.9 * sin(x * 0.061 - time * 1.3) + 0.45 * sin(x * 0.13 + time * 2.1)
-            data[i] = 17 + swell * (1 + energy) + y[i]
+            data[i] = max(2, water + swell * (1 + energy) + y[i])
         }
         particles.removeAll { $0.y > data[max(0, min(n - 1, Int($0.x / 2)))] - 1 }
     }

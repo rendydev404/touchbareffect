@@ -227,6 +227,146 @@ static float3 musik(float2 p, float2 S, constant float4 *u, constant float *dat)
     return c;
 }
 
+// ---------- KUCING ----------
+static inline float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
+static inline float seg(float2 p, float2 a, float2 b, float r0, float r1) {
+    float2 pa = p - a, ba = b - a; float h = saturate(dot(pa, ba) / max(dot(ba, ba), 1e-4));
+    return length(pa - ba * h) - mix(r0, r1, h);
+}
+static float tri(float2 p, float2 a, float2 b, float2 c) {
+    float2 e0 = b - a, e1 = c - b, e2 = a - c, v0 = p - a, v1 = p - b, v2 = p - c;
+    float2 q0 = v0 - e0 * saturate(dot(v0, e0) / dot(e0, e0)), q1 = v1 - e1 * saturate(dot(v1, e1) / dot(e1, e1)), q2 = v2 - e2 * saturate(dot(v2, e2) / dot(e2, e2));
+    float s = sign(e0.x * e2.y - e0.y * e2.x);
+    float2 d = min(min(float2(dot(q0, q0), s * (v0.x * e0.y - v0.y * e0.x)), float2(dot(q1, q1), s * (v1.x * e1.y - v1.y * e1.x))), float2(dot(q2, q2), s * (v2.x * e2.y - v2.y * e2.x)));
+    return -sqrt(d.x) * sign(d.y);
+}
+static inline float2 rot(float2 p, float a) { float c = cos(a), s = sin(a); return float2(p.x * c - p.y * s, p.x * s + p.y * c); }
+// satu lapis bulu: isi gelap + garis cahaya tipis di tepi yang warnanya mengikuti efek
+static inline float3 fur(float3 c, float d, float aa, float3 tint, float lift) {
+    float rim = smoothstep(-1.25, -0.15, d);
+    float3 f = float3(0.030, 0.028, 0.050) + tint * (0.035 + 0.05 * lift) + tint * rim * (0.55 + 0.35 * lift);
+    return mix(c, f, 1 - smoothstep(-aa, aa, d));
+}
+static float3 kucing(float2 p, float3 c, float3 tint, float t, constant float4 *k) {
+    float4 root = k[0]; float sc = root.w;
+    int ni = int(k[13].z);
+    for (int i = 0; i < ni; i++) {                       // hati, Z, !, not
+        float4 ic = k[14 + i]; float2 q = p - ic.xy; if (dot(q, q) > 30) continue;
+        float d; float3 col;
+        if (ic.z < 0.5) { float2 h = float2(abs(q.x), q.y); d = min(length(h - float2(0.85, 0.5)) - 1.05, tri(q, float2(-1.75, 0.15), float2(1.75, 0.15), float2(0, -2.1)) - 0.12); col = float3(1.0, 0.36, 0.55); }
+        else if (ic.z < 1.5) { d = min(min(seg(q, float2(-1.3, 1.4), float2(1.3, 1.4), 0.35, 0.35), seg(q, float2(1.3, 1.4), float2(-1.3, -1.4), 0.35, 0.35)), seg(q, float2(-1.3, -1.4), float2(1.3, -1.4), 0.35, 0.35)); col = float3(0.85, 0.92, 1.0); }
+        else if (ic.z < 2.5) { d = min(seg(q, float2(0, 2.2), float2(0, -0.3), 0.75, 0.45), length(q - float2(0, -1.9)) - 0.62); col = float3(1.0, 0.85, 0.25); }
+        else { d = min(min(length((q - float2(-0.7, -1.4)) * float2(0.85, 1.1)) - 0.85, seg(q, float2(0.1, -1.3), float2(0.1, 1.9), 0.25, 0.25)), seg(q, float2(0.1, 1.9), float2(1.5, 1.0), 0.35, 0.2)); col = float3(1.0, 0.95, 0.75); }
+        c = mix(c, c * 0.35, (1 - smoothstep(0.0, 2.0, d)) * ic.w);
+        c = mix(c, col, (1 - smoothstep(-0.3, 0.3, d)) * ic.w);
+    }
+    if (abs(p.x - root.x) > 32 * sc) return c;
+    float fx = (root.z < 0 ? -1.0 : 1.0) * max(abs(root.z), 0.28);
+    float2 q = float2((p.x - root.x) / fx, p.y - root.y) / sc;
+    float4 hip = k[1], chest = k[2], head = k[3], mood = k[10], face = k[11], ex = k[12], ex2 = k[13];
+    float2 pv = float2(0, 9); float2 bq = q;             // bq = tanpa rotasi badan
+    q = rot(q - pv, -mood.x) + pv;
+    float aa = 0.32 / sc, br = mood.y;
+    float bump = br > 0.01 ? br * 0.75 * (noise(float2(atan2(q.y - 10, q.x) * 9, 3)) + noise(q * 1.6)) : 0;
+
+    // ekor: kurva bezier
+    float2 a = k[8].xy, b = k[8].zw, e = k[9].xy, f = k[9].zw, pr = a; float tail = 1e3;
+    for (int i = 1; i <= 9; i++) { float s = i / 9.0, m = 1 - s; float2 n = a*m*m*m + 3*b*m*m*s + 3*e*m*s*s + f*s*s*s; tail = min(tail, seg(q, pr, n, 1.45, 1.40) - br * 1.3); pr = n; }
+    // kaki dengan sedikit tekukan
+    float legs[4];
+    for (int i = 0; i < 4; i++) {
+        float4 l = k[4 + i]; float2 h = l.xy, g = l.zw, kn = (h + g) * 0.5 + float2(i < 2 ? -0.8 : 0.5, 0);
+        legs[i] = min(min(seg(q, h, kn, 1.7, 1.45), seg(q, kn, g, 1.45, 1.2)), length((q - g - float2(0.55, -0.1)) * float2(0.85, 1.1)) - 1.3);
+    }
+    float body = smin(seg(q, hip.xy, chest.xy, hip.z, chest.z), seg(q, chest.xy, mix(chest.xy, head.xy, 0.6), chest.z * 0.95, 3.1), 2.0) - bump;
+    float nearLeg = min(legs[1], legs[3]);
+    body = smin(body, nearLeg, 1.4);
+    float2 hq = rot(q - head.xy, -head.w);
+    float skull = length(hq * float2(0.90, 1.06)) - head.z * 0.955;
+    skull = smin(skull, length(hq - float2(0.9, -1.9)) - 3.5, 1.6) - bump * 0.5;
+    float fl = mood.z; float2 up = float2(0, 1);
+    float2 eL = float2(-3.5 - fl * 2.2, 8.9 - fl * 3.6), eR = float2(4.6 + fl * 1.8, 8.8 - fl * 3.6);
+    float earL = tri(hq, float2(-5.2, 2.2), float2(-0.9, 4.9), eL) - 0.45, earR = tri(hq, float2(5.5, 2.0), float2(1.5, 4.9), eR) - 0.45;
+    float hd = smin(skull, min(earL, earR), 0.9);
+
+    // pisahkan dari latar: gelapkan sedikit di sekeliling + pendar lembut
+    float all = min(min(min(tail, body), hd), min(legs[0], legs[2]));
+    c *= mix(0.40, 1.0, smoothstep(-0.5, 5.5, all));
+    c += tint * 0.16 * exp(-max(all, 0.0) / 2.2);
+
+    c = fur(c, min(legs[0], legs[2]), aa, tint, 0.0);
+    c = fur(c, tail, aa, tint, 0.3);
+    c = fur(c, body, aa, tint, 0.3);
+    // kalung + lonceng
+    float2 nk = head.xy + float2(-1.3, -5.6);
+    c = mix(c, float3(0.95, 0.22, 0.35), (1 - smoothstep(-aa, aa, seg(q, nk + float2(-2.3, 0.7), nk + float2(2.9, -0.5), 0.6, 0.6))) * step(body, 0.2));
+
+    if (ex.w > 0.01) {                                   // perahu kertas
+        float2 o = rot(bq - float2(0, 2), -mood.x) + float2(0, 2);
+        float hull = max((abs(o.x) - (10.5 + o.y * 1.25)) * 0.62, abs(o.y - 0.9) - 3.0) - 0.3;
+        float3 hc = mix(float3(0.78, 0.84, 0.92), float3(1.0, 0.98, 0.95), smoothstep(-2.0, 3.5, o.y));
+        hc = mix(hc, float3(0.95, 0.30, 0.34), 1 - smoothstep(0.5, 0.8, abs(o.y - 2.5)));
+        hc *= 0.80 + 0.20 * smoothstep(-0.3, 0.3, o.x + o.y * 0.8);
+        hc = mix(float3(0.05, 0.45, 0.72), hc, smoothstep(-1.4, 0.4, o.y));
+        c = mix(c, hc, (1 - smoothstep(-aa, aa, hull)) * ex.w);
+    }
+    if (ex.z > 0.01) {                                   // laptop mini, layarnya menerangi muka
+        float base = seg(bq, float2(9.6, 1.1), float2(16.8, 1.1), 0.6, 0.6), scr = seg(bq, float2(17.0, 1.3), float2(19.6, 9.0), 0.55, 0.45);
+        c += float3(0.55, 0.80, 1.0) * ex.z * 0.35 * exp(-max(length(bq - float2(14.5, 6.0)) - 1.0, 0.0) / 2.8);
+        c = mix(c, float3(0.62, 0.65, 0.74), (1 - smoothstep(-aa, aa, min(base, scr))) * ex.z);
+        c = mix(c, float3(0.75, 0.93, 1.0), (1 - smoothstep(-aa, aa, seg(bq, float2(16.6, 2.4), float2(18.6, 8.4), 0.3, 0.3))) * ex.z);
+        c = fur(c, legs[3], aa, tint, 0.6);
+    }
+
+    c = fur(c, hd, aa, tint, 0.35);
+    c = mix(c, float3(0.80, 0.36, 0.48), 0.62 * (1 - smoothstep(-aa, aa, min(tri(hq, float2(-4.2, 3.4), float2(-2.2, 4.8), mix(float2(-3.2, 3.9), eL, 0.72)), tri(hq, float2(4.5, 3.2), float2(2.6, 4.8), mix(float2(3.6, 3.9), eR, 0.72))))));
+    c = mix(c, float3(1.0, 0.80, 0.25), 1 - smoothstep(-aa, aa, length(q - nk - float2(1.2, -0.9)) - 1.05));   // lonceng
+
+    // muka
+    float2 fq = hq - float2(0.9 + ex.x * 0.35, -0.35 + ex.y * 0.2);
+    float open = face.z, happy = face.y;
+    for (int s = -1; s <= 1; s += 2) {
+        float2 o = fq - float2(s * 2.55, 0.2);
+        float ball = (1 - smoothstep(0.25, 0.75, happy)) * smoothstep(0.08, 0.25, open);
+        float oy = max(open, 0.12) * 1.0;
+        float d = (length(o / float2(1.62, 1.80 * oy)) - 1) * 1.6 * min(1.0, oy + 0.2);
+        float3 iris = mix(float3(0.62, 1.0, 0.42), float3(1.0, 0.90, 0.30), smoothstep(-1.6, 1.4, o.y));
+        c += iris * 0.20 * ball * exp(-max(d, 0.0) / 0.9);
+        c = mix(c, iris, (1 - smoothstep(-aa, aa, d)) * ball);
+        float pw = mix(0.78, 1.05, smoothstep(1.0, 1.3, open));
+        float pd = length((o - ex.xy * float2(0.32, 0.22)) / float2(pw, 1.28 * oy)) - 1;
+        c = mix(c, float3(0.02, 0.02, 0.05), (1 - smoothstep(-0.3, 0.3, pd)) * ball);
+        c = mix(c, float3(1), (1 - smoothstep(0.30, 0.75, length(o - float2(0.42, 0.62 * oy)))) * ball * step(0.45, open));
+        float smile = abs(length(o - float2(0, -0.9)) - 1.5), sleep = abs(length(o - float2(0, 1.1)) - 1.6);   // ^ ^ atau merem
+        float ln = mix(max(sleep, o.y - 0.2), max(smile, -0.5 - o.y), smoothstep(0.25, 0.75, happy));
+        c = mix(c, mix(float3(0.85, 0.95, 0.60), tint, 0.25), (1 - smoothstep(0.22, 0.62, ln)) * (1 - ball));
+        float2 ck = fq - float2(s * 3.9, -1.9);
+        c = mix(c, float3(1.0, 0.42, 0.52), 0.65 * face.x * exp(-dot(ck, ck) / 1.1));
+        for (int w = 0; w < 2; w++)                      // kumis
+            c = mix(c, float3(0.85), 0.34 * (1 - smoothstep(0.0, 0.42, seg(fq, float2(s * 3.4, -1.7 - w * 0.6), float2(s * 7.4, -1.0 - w * 1.7), 0.05, 0.0))));
+    }
+    c = mix(c, float3(1.0, 0.52, 0.60), 1 - smoothstep(0.35, 0.85, length((fq - float2(0, -1.75)) * float2(0.8, 1.2))));
+    float m = mood.w;
+    if (m > 0.03) { float d = length((fq - float2(0, -3.1 - m * 0.5)) / float2(1.3 + 0.3 * m, 0.3 + 1.7 * m)) - 1; c = mix(c, float3(0.72, 0.16, 0.26), 1 - smoothstep(-0.2, 0.2, d)); }
+    else { float w = min(abs(length(fq - float2(-0.75, -2.45)) - 0.75), abs(length(fq - float2(0.75, -2.45)) - 0.75)); c = mix(c, float3(0.75, 0.70, 0.78), 0.55 * (1 - smoothstep(0.1, 0.5, max(w, fq.y + 2.5)))); }
+
+    if (ex2.y > 0.01) {                                  // headphone
+        float band = max(abs(length(hq - float2(0.2, 0.3)) - 6.5) - 0.55, 1.2 - hq.y);
+        float cup = min(length((hq - float2(-6.0, 0.2)) * float2(1.25, 0.8)) - 1.9, length((hq - float2(6.5, 0.2)) * float2(1.25, 0.8)) - 1.9);
+        c = mix(c, float3(0.96, 0.96, 1.0), (1 - smoothstep(-aa, aa, band)) * ex2.y);
+        c = mix(c, mix(float3(0.10, 0.85, 1.0), float3(1.0, 0.30, 0.70), smoothstep(-1.5, 1.5, hq.y)), (1 - smoothstep(-aa, aa, cup)) * ex2.y);
+    }
+    if (ex2.x > 0.01) {                                  // helm astronot
+        float2 o = hq - float2(0.3, 1.3); float r = length(o) - 9.3;
+        c = mix(c, c + float3(0.10, 0.18, 0.30) * (0.5 + 0.5 * smoothstep(-9.0, 0.0, r)), (1 - smoothstep(-aa, aa, r)) * ex2.x);
+        c = mix(c, float3(0.86, 0.92, 1.0), (1 - smoothstep(0.1, 0.75, abs(r))) * ex2.x * 0.9);
+        float arc = max(abs(length(o) - 7.5) - 0.35, 5.6 - dot(o, normalize(float2(-0.75, 0.66))) );
+        c = mix(c, float3(1), (1 - smoothstep(-aa, aa, arc)) * ex2.x * 0.75);
+        c = mix(c, float3(0.80, 0.84, 0.92), (1 - smoothstep(-aa, aa, seg(hq, float2(-4.2, -7.4), float2(4.8, -7.4), 0.9, 0.9))) * ex2.x);
+    }
+    return c;
+}
+
 fragment float4 fmain(V in [[stage_in]], constant float4 *u [[buffer(0)]], constant float *dat [[buffer(1)]]) {
     float2 S = u[0].xy, p = in.uv * S; float t = u[0].z; int fx = int(u[2].w);
     float3 c, tint;
@@ -246,6 +386,7 @@ fragment float4 fmain(V in [[stage_in]], constant float4 *u [[buffer(0)]], const
                           : (1 - smoothstep(k.z * 0.6, k.z * 0.6 + 0.6, d)) * 1.2 + exp(-d / (k.z * 1.7)) * 0.6;
         c += mix(tint, float3(1), fx == 2 ? 0.3 : 0.45 * (1 - saturate(d / k.z))) * l * k.w;
     }
+    if (u[113].w > 0.5) c = kucing(p, c / (1 + max(0.0, max(c.r, max(c.g, c.b)) - 1)), tint, t, u + 100);
     // indikator baterai: redup saat hampir habis, aliran energi + garis level saat dicas
     c *= u[2].z;
     if (u[2].y > 0.01) {
