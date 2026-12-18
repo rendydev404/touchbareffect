@@ -3,7 +3,7 @@ set -e
 cd "$(dirname "$0")"
 APP=PetirBar.app
 rm -rf $APP; mkdir -p $APP/Contents/MacOS
-swiftc -O -target arm64-apple-macosx14.2 -swift-version 5 main.swift efek.swift shader.swift mesin.swift -o $APP/Contents/MacOS/PetirBar -framework AppKit -framework ServiceManagement
+swiftc -O -target arm64-apple-macosx14.2 -swift-version 5 main.swift efek.swift shader.swift mesin.swift kucing.swift -o $APP/Contents/MacOS/PetirBar -framework AppKit -framework ServiceManagement
 cat > $APP/Contents/Info.plist <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -19,6 +19,10 @@ final class LightningView: NSView {
 
     static var typingOn: Bool { UserDefaults.standard.object(forKey: "ketikan") as? Bool ?? true }
     static var batteryOn: Bool { UserDefaults.standard.object(forKey: "baterai") as? Bool ?? true }
+    static var catOn: Bool { UserDefaults.standard.object(forKey: "kucing") as? Bool ?? true }
+    private let cat = Cat()
+    private var idleCheck: Float = 0, fakeIdle: Float = 0
+    var showCat = LightningView.catOn
     var typing = LightningView.typingOn, showBattery = LightningView.batteryOn
 
     override init(frame: NSRect) {
@@ -86,6 +90,17 @@ final class LightningView: NSView {
         scene.charge += ((showBattery && battery.charging ? 1 : 0) - scene.charge) * ease
         scene.dim += (dim - scene.dim) * ease
 
+        if showCat {
+            idleCheck -= dt; fakeIdle -= dt
+            if idleCheck <= 0 {                              // lama tidak menyentuh Mac → kucing tidur
+                idleCheck = 1
+                cat.idle = Float(CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!))
+            }
+            if fakeIdle > 0 { cat.idle = 60 }
+            cat.tired = showBattery && !battery.charging && battery.level < 0.2
+            cat.lively = showBattery && battery.charging
+        }
+        scene.cat = showCat ? cat : nil
         scene.update(dt, keys: keys)
         autoreleasepool {
             guard let d = metal.nextDrawable() else { return }
@@ -114,11 +129,13 @@ final class LightningView: NSView {
     // Untuk tes dari Terminal: "ketik" atau "sentuh"
     func simulate(_ what: String) {
         if what == "ketik" { fakeKeys += 3 }
-        if what == "sentuh" {
-            let id = NSNumber(value: Int.random(in: 0...Int.max)); var x = bounds.width * 0.3, n = 0
+        if what == "tidur" { fakeIdle = 9; idleCheck = 0 }
+        if what == "sentuh" || what == "elus" {
+            let pet = what == "elus"
+            let id = NSNumber(value: Int.random(in: 0...Int.max)); var x = pet ? CGFloat(cat.x) : bounds.width * 0.3, n = 0
             press(id, CGPoint(x: x, y: 15))
             Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] t in
-                n += 1; if n > 30 { x += 3 }
+                n += 1; if n > 30, !pet { x += 3 }
                 self?.move(id, CGPoint(x: x, y: 15))
                 if n > 90 { self?.release(id); t.invalidate() }
             }
@@ -326,7 +343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             effectItems.append(i)
         }
         m.addItem(.separator())
-        for (title, key, on) in [("Reaktif ke Ketikan", "ketikan", LightningView.typingOn), ("Indikator Baterai", "baterai", LightningView.batteryOn)] {
+        for (title, key, on) in [("Kucing", "kucing", LightningView.catOn), ("Reaktif ke Ketikan", "ketikan", LightningView.typingOn), ("Indikator Baterai", "baterai", LightningView.batteryOn)] {
             let i = m.addItem(withTitle: title, action: #selector(toggleOption(_:)), keyEquivalent: "")
             i.representedObject = key; i.state = on ? .on : .off
         }
@@ -346,6 +363,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         UserDefaults.standard.set(i.state == .on, forKey: key)
         lightningView?.typing = LightningView.typingOn
         lightningView?.showBattery = LightningView.batteryOn
+        lightningView?.showCat = LightningView.catOn
     }
 
     @objc func pickEffect(_ sender: NSMenuItem) {
@@ -420,7 +438,41 @@ func renderPreview(to path: String, kind: EffectKind, mode: String?) {
     try! NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
 }
 
+// Lembar contoh semua pose kucing: --render-kucing file.png
+func renderCatSheet(to path: String) {
+    let shots: [(EffectKind, Cat.State, Int)] = [
+        (.api, .sit, 40), (.petir, .walk, 30), (.petir, .run, 22), (.api, .crouch, 10), (.petir, .leap, 8), (.petir, .play, 25),
+        (.petir, .type, 40), (.api, .type, 60), (.api, .pet, 50), (.petir, .scared, 12), (.api, .sleep, 90), (.petir, .yawn, 24),
+        (.petir, .groom, 30), (.air, .sit, 60), (.air, .pet, 60), (.galaksi, .stand, 60), (.galaksi, .play, 34), (.musik, .sit, 60)]
+    let cw = 240, ch = 60, z = 3, cols = 2, rows = (shots.count + 1) / 2, W = 1096
+    let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: W, height: ch, mipmapped: false)
+    d.usage = [.renderTarget, .shaderRead]; d.storageMode = .shared
+    let tex = Renderer.shared.device.makeTexture(descriptor: d)!
+    let w = cols * cw * z + 12, h = rows * (ch * z + 12)
+    var out = [UInt32](repeating: 0xFF60_6060, count: w * h), cell = [UInt32](repeating: 0, count: cw * ch)
+    for (n, s) in shots.enumerated() {
+        let scene = s.0.make(size: CGSize(width: 548, height: 30)), cat = Cat()
+        scene.cat = cat; scene.catScripted = true; cat.force(.sit)
+        for _ in 0..<50 { scene.update(1 / 30, keys: 0) }
+        cat.force(s.1)
+        for i in 0..<s.2 {
+            if s.0 == .musik { scene.beat = i % 15 < 4 ? 0.5 : 0.1 }
+            scene.update(1 / 30, keys: s.1 == .type && i % (s.0 == .api ? 1 : 5) == 0 ? 1 : 0)
+        }
+        Renderer.shared.draw(scene, to: tex, wait: true)
+        let x0 = max(0, min(W - cw, Int(cat.x * 2) - cw / 2))
+        cell.withUnsafeMutableBytes { tex.getBytes($0.baseAddress!, bytesPerRow: cw * 4, from: MTLRegionMake2D(x0, 0, cw, ch), mipmapLevel: 0) }
+        let ox = (n % cols) * (cw * z + 12), oy = (n / cols) * (ch * z + 12)
+        for y in 0..<ch * z { for x in 0..<cw * z { out[(oy + y) * w + ox + x] = cell[(y / z) * cw + x / z] } }
+    }
+    let img = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                      provider: CGDataProvider(data: out.withUnsafeBytes { Data($0) } as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    try! NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+}
+
 let args = CommandLine.arguments
+if let i = args.firstIndex(of: "--render-kucing"), i + 1 < args.count { renderCatSheet(to: args[i + 1]); exit(0) }
 if let i = args.firstIndex(of: "--render"), i + 2 < args.count {
     renderPreview(to: args[i + 1], kind: EffectKind(rawValue: args[i + 2])!, mode: i + 3 < args.count ? args[i + 3] : nil)
     exit(0)
