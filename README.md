@@ -69,3 +69,7 @@ App ditandatangani ad-hoc, jadi macOS bisa meminta izin lagi setelah di-build ul
 ## Catatan
 
 PetirBar memakai private API Apple (`DFRFoundation`) supaya bisa tampil di atas Touch Bar app lain. Karena itu app ini tidak bisa masuk Mac App Store dan bisa berhenti bekerja setelah pembaruan macOS.
+
+## Lisensi
+
+[MIT](LICENSE)
